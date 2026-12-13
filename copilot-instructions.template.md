@@ -7,6 +7,7 @@
 > verification laws, bug-diagnosis law, simplicity laws and communication style live
 > there and apply
 > to every repo. Shell and tooling traps: `.github/instructions/tooling-gotchas.instructions.md`.
+> Subagent delegation law: `.github/instructions/subagent-rules.instructions.md`.
 > **Everything below is this project only.**
 
 <!--

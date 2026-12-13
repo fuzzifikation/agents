@@ -72,6 +72,7 @@ Write-Host "sync -> $Dest"
 Vendor (Join-Path $Src 'working-principles.instructions.md') (Join-Path $Dest 'instructions\working-principles.instructions.md')
 Vendor (Join-Path $Src 'text-style.instructions.md') (Join-Path $Dest 'instructions\text-style.instructions.md')
 Vendor (Join-Path $Src 'tooling-gotchas.instructions.md') (Join-Path $Dest 'instructions\tooling-gotchas.instructions.md')
+Vendor (Join-Path $Src 'subagent-rules.instructions.md') (Join-Path $Dest 'instructions\subagent-rules.instructions.md')
 if ($Extensions) {
   Vendor (Join-Path $Src 'vscode-extension.instructions.md') (Join-Path $Dest 'instructions\vscode-extension.instructions.md')
 }

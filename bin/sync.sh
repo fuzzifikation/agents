@@ -63,6 +63,7 @@ echo "sync -> $DEST"
 vendor "$SRC/working-principles.instructions.md" "$DEST/instructions/working-principles.instructions.md"
 vendor "$SRC/text-style.instructions.md" "$DEST/instructions/text-style.instructions.md"
 vendor "$SRC/tooling-gotchas.instructions.md" "$DEST/instructions/tooling-gotchas.instructions.md"
+vendor "$SRC/subagent-rules.instructions.md" "$DEST/instructions/subagent-rules.instructions.md"
 if [ "$WITH_EXT" -eq 1 ]; then
   vendor "$SRC/vscode-extension.instructions.md" "$DEST/instructions/vscode-extension.instructions.md"
 fi
