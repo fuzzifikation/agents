@@ -37,3 +37,4 @@
 
 - **Version support:** support only the newest upstream (runtime, framework, host, library). Add no workarounds for older versions unless the owner asks in writing; override here when the project must support a floor.
 - **Secrets:** keys and hostnames never enter tracked files, and user settings are not part of the codebase. If a key or hostname turns up in the repo, stop, commit the current work, and tell the owner loudly; rotation is an out-of-band decision, not a silent rewrite.
+- **Scratch tooling:** add `.tools/` to `.gitignore` so review scratch installs (`.tools/review/`, `.tools/structural/`) never enter git. Keep durable structural waivers in a tracked path (e.g. `.github/structural-waivers.json`).

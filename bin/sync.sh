@@ -68,8 +68,10 @@ fi
 
 # Copy one file, inserting the provenance stamp after the YAML frontmatter
 # (frontmatter must stay at byte zero or the parser never sees it).
+# $3 names the copy in the log: four files all called SKILL.md in four folders are
+# four log lines that cannot tell you which one they just wrote.
 vendor() {
-  src=$1; dst=$2
+  src=$1; dst=$2; label=${3:-$(basename "$dst")}
   mkdir -p "$(dirname "$dst")"
   if [ -f "$dst" ]; then
     old=$(grep -m1 -o 'agents @ [^,]*' "$dst" 2>/dev/null || echo "untracked version")
@@ -83,7 +85,7 @@ vendor() {
     { echo "$STAMP"; echo; cat "$src"; } > "$tmp"
   fi
   mv "$tmp" "$dst"
-  echo "  $(basename "$dst"): $old -> @ $SHA"
+  echo "  $label: $old -> @ $SHA"
 }
 
 # The rendered managed block for <target>/AGENTS.md: upstream law with the
@@ -120,16 +122,35 @@ splice_block() {
   mv "$TMP_OUT" "$dst"
 }
 
+# Remove a previously vendored file that no longer exists upstream.
+# Only touches files carrying this repo's provenance stamp, never project-owned files.
+prune_if_vendored() {
+  dst=$1; label=${2:-$(basename "$dst")}
+  [ -f "$dst" ] || return 0
+  if grep -q 'vendored from fuzzifikation/agents @ ' "$dst" 2>/dev/null; then
+    rm -f "$dst"
+    echo "  pruned: $label"
+  fi
+}
+
 echo "sync -> $DEST"
-vendor "$SRC/law/working-principles.instructions.md" "$DEST/instructions/working-principles.instructions.md"
-vendor "$SRC/law/text-style.instructions.md" "$DEST/instructions/text-style.instructions.md"
-vendor "$SRC/law/tooling-gotchas.instructions.md" "$DEST/instructions/tooling-gotchas.instructions.md"
-vendor "$SRC/law/subagent-rules.instructions.md" "$DEST/instructions/subagent-rules.instructions.md"
+for f in "$SRC"/law/*.instructions.md; do
+  [ -f "$f" ] || continue
+  vendor "$f" "$DEST/instructions/$(basename "$f")"
+done
+for dst in "$DEST"/instructions/*.instructions.md; do
+  [ -f "$dst" ] || continue
+  [ -f "$SRC/law/$(basename "$dst")" ] || prune_if_vendored "$dst"
+done
 
 if [ "$WITH_AGENTS" -eq 1 ]; then
   for f in "$SRC"/agents/*.agent.md; do
     [ -f "$f" ] || continue
     vendor "$f" "$DEST/agents/$(basename "$f")"
+  done
+  for dst in "$DEST"/agents/*.agent.md; do
+    [ -f "$dst" ] || continue
+    [ -f "$SRC/agents/$(basename "$dst")" ] || prune_if_vendored "$dst"
   done
   # sibling assets folder: the agent resolves <its-dir>/structural-review-assets/
   rm -rf "$DEST/agents/structural-review-assets"
@@ -138,15 +159,30 @@ if [ "$WITH_AGENTS" -eq 1 ]; then
   echo "  structural-review-assets/: $(cd "$SRC/agents/structural-review-assets" && ls *.mjs | tr '\n' ' ')"
 fi
 
-# Repo scope only: every .agents/skills/*/SKILL.md is vendored so the SA citations
-# resolve against the list on demand, and the project file carries the stamped copy
-# of the law index.
-if [ "$INTO_USERS" -eq 0 ]; then
-  for f in "$SRC"/.agents/skills/*/SKILL.md; do
-    [ -f "$f" ] || continue
-    name=$(basename "$(dirname "$f")")
-    vendor "$f" "$TARGET/.agents/skills/$name/SKILL.md"
-  done
+if [ "$INTO_USERS" -eq 1 ]; then
+  echo "NOTE  --user installs instruction files only (no .agents/skills/ or AGENTS.md); use repo scope for full skill support."
+  exit 0
+fi
+
+# Repo scope only: every .agents/skills/*/SKILL.md vendors across, so a new skill needs
+# no change here, and the project file carries the stamped copy of the law index.
+for d in "$SRC"/.agents/skills/*/; do
+  [ -d "$d" ] || continue
+  name=$(basename "$d")
+  if [ -f "${d}SKILL.md" ]; then
+    vendor "${d}SKILL.md" "$TARGET/.agents/skills/$name/SKILL.md" "$name/SKILL.md"
+  else
+    echo "WARN  $name/ has no SKILL.md, nothing vendored for it" >&2
+  fi
+done
+for d in "$TARGET"/.agents/skills/*/; do
+  [ -d "$d" ] || continue
+  name=$(basename "$d")
+  if [ ! -f "$SRC/.agents/skills/$name/SKILL.md" ] && [ -f "${d}SKILL.md" ]; then
+    prune_if_vendored "${d}SKILL.md" "$name/SKILL.md"
+    rmdir "$d" 2>/dev/null || true
+  fi
+done
 
   PROJ="$TARGET/AGENTS.md"
   if [ ! -f "$SRC/law/AGENTS.shared.md" ]; then
@@ -186,4 +222,3 @@ if [ "$INTO_USERS" -eq 0 ]; then
     fi
   fi
   rm -f "$TMP_BLOCK"
-fi

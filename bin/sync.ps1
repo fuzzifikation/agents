@@ -34,9 +34,10 @@ function Read-Utf8Lines([string]$p) { @([System.IO.File]::ReadAllLines($p, $Utf8
 # UTF-8 without BOM, LF endings — VS Code and git both prefer bytes nobody has to explain.
 function Write-Utf8Lf([string]$DstFile, [string[]]$Lines) {
   [System.IO.File]::WriteAllText($DstFile, (($Lines -join "`n") + "`n"), $Utf8NoBom)
-  # Tripwire: C3 A2 is "â", the fingerprint of UTF-8 decoded as CP1252 and re-encoded.
+  # Tripwire: C3-A2-E2-82-AC is "â€" (UTF-8 dash/quote decoded as CP1252 and re-encoded),
+  # C3-83-C2 is "ÃÂ" (double-encoded Latin-1). Narrower than bare â/Ã so real UTF-8 prose passes.
   $bytes = [BitConverter]::ToString([System.IO.File]::ReadAllBytes($DstFile))
-  if ($bytes -match 'C3-A2|C3-83') {
+  if ($bytes -match 'C3-A2-E2-82-AC|C3-83-C2') {
     Write-Error "mojibake written to $DstFile - the source was read with the wrong encoding."
   }
 }
@@ -54,7 +55,7 @@ $Sha = $null
 if ($SrcIsGitRepo) { $Sha = git -C $Src rev-parse --short HEAD 2>$null }
 if (-not $Sha) { $Sha = 'unknown' }
 $DateUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
-$Stamp = "<!-- vendored from fuzzifikation/agents @ $Sha, synced $DateUtc. Do not edit here: edit upstream and re-run bin/sync.ps1 -->"
+$Stamp = "<!-- vendored from fuzzifikation/agents @ $Sha, synced $DateUtc. Do not edit here: edit upstream and re-run bin/sync -->"
 # What {{LAW_DIR}} means inside law/AGENTS.shared.md: where the law lands in the consumer repo.
 $LawDir = '.github/instructions'
 
@@ -68,7 +69,10 @@ if ($User) {
 
 # Copy one file, inserting the provenance stamp after the YAML frontmatter
 # (frontmatter must stay at byte zero or the parser never sees it).
-function Vendor([string]$SrcFile, [string]$DstFile) {
+# $Label names the copy in the log: four files all called SKILL.md in four folders
+# are four log lines that cannot tell you which one they just wrote.
+function Vendor([string]$SrcFile, [string]$DstFile, [string]$Label) {
+  $shown = if ($Label) { $Label } else { Split-Path -Leaf $DstFile }
   $dir = Split-Path -Parent $DstFile
   if (-not (Test-Folder $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
   $old = 'new'
@@ -91,7 +95,7 @@ function Vendor([string]$SrcFile, [string]$DstFile) {
     foreach ($l in $lines) { $out.Add($l) }
   }
   Write-Utf8Lf $DstFile $out
-  Write-Host "  $(Split-Path -Leaf $DstFile): $old -> @ $Sha"
+  Write-Host "  ${shown}: $old -> @ $Sha"
 }
 
 # Swap the managed block for $Block and keep every other line exactly as it was.
@@ -111,16 +115,41 @@ function Edit-ManagedBlock([string[]]$Lines, [string[]]$Block) {
   return @{ Lines = @($out); Begin = $begin; End = $end }
 }
 
+function Prune-IfVendored([string]$DstFile, [string]$Label) {
+  if (-not (Test-Path -LiteralPath $DstFile)) { return }
+  $shown = if ($Label) { $Label } else { Split-Path -Leaf $DstFile }
+  $raw = [System.IO.File]::ReadAllText($DstFile, $Utf8NoBom)
+  if ($raw.Contains('vendored from fuzzifikation/agents @ ')) {
+    Remove-Item -LiteralPath $DstFile -Force
+    Write-Host "  pruned: $shown"
+  }
+}
+
 Write-Host "sync -> $Dest"
-Vendor (Join-Path $Src 'law\working-principles.instructions.md') (Join-Path $Dest 'instructions\working-principles.instructions.md')
-Vendor (Join-Path $Src 'law\text-style.instructions.md') (Join-Path $Dest 'instructions\text-style.instructions.md')
-Vendor (Join-Path $Src 'law\tooling-gotchas.instructions.md') (Join-Path $Dest 'instructions\tooling-gotchas.instructions.md')
-Vendor (Join-Path $Src 'law\subagent-rules.instructions.md') (Join-Path $Dest 'instructions\subagent-rules.instructions.md')
+foreach ($f in (Get-ChildItem (Join-Path $Src 'law') -Filter '*.instructions.md' | Sort-Object Name)) {
+  Vendor $f.FullName (Join-Path $Dest ('instructions\' + $f.Name))
+}
+$instrDst = Join-Path $Dest 'instructions'
+if (Test-Folder $instrDst) {
+  foreach ($dst in (Get-ChildItem $instrDst -Filter '*.instructions.md' | Sort-Object Name)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Src ('law\' + $dst.Name)))) {
+      Prune-IfVendored $dst.FullName
+    }
+  }
+}
 
 if ($Agents) {
   # Every agent definition under agents/ vendors into <target>/.github/agents/.
   foreach ($a in (Get-ChildItem (Join-Path $Src 'agents') -Filter '*.agent.md' | Sort-Object Name)) {
     Vendor $a.FullName (Join-Path $Dest ('agents\' + $a.Name))
+  }
+  $agentsDst = Join-Path $Dest 'agents'
+  if (Test-Folder $agentsDst) {
+    foreach ($dst in (Get-ChildItem $agentsDst -Filter '*.agent.md' | Sort-Object Name)) {
+      if (-not (Test-Path -LiteralPath (Join-Path $Src ('agents\' + $dst.Name)))) {
+        Prune-IfVendored $dst.FullName
+      }
+    }
   }
   # sibling assets folder: the agent resolves <its-dir>/structural-review-assets/
   $assetDst = Join-Path $Dest 'agents\structural-review-assets'
@@ -131,14 +160,34 @@ if ($Agents) {
   Write-Host "  structural-review-assets/: $names"
 }
 
-if ($User) { return }
+if ($User) {
+  Write-Host 'NOTE  -User installs instruction files only (no .agents/skills/ or AGENTS.md); use repo scope for full skill support.'
+  return
+}
 
 # DSH loads project skills from <repo>/.agents/skills; every skill dir upstream with a
 # SKILL.md vendors across, so new skills need no change here.
-foreach ($s in (Get-ChildItem (Join-Path $Src '.agents\skills') -Directory | Sort-Object Name)) {
+$skillRoot = Join-Path $Src '.agents\skills'
+if (-not (Test-Folder $skillRoot)) {
+  Write-Host "WARN  no skill folder upstream: $skillRoot" 2>&1
+}
+foreach ($s in (Get-ChildItem $skillRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
   $skillMd = Join-Path $s.FullName 'SKILL.md'
   if (Test-Path -LiteralPath $skillMd) {
-    Vendor $skillMd (Join-Path $Target ('.agents\skills\' + $s.Name + '\SKILL.md'))
+    Vendor $skillMd (Join-Path $Target ('.agents\skills\' + $s.Name + '\SKILL.md')) ($s.Name + '/SKILL.md')
+  } else {
+    Write-Host "WARN  $($s.Name)/ has no SKILL.md, nothing vendored for it" 2>&1
+  }
+}
+$dstSkillRoot = Join-Path $Target '.agents\skills'
+if (Test-Folder $dstSkillRoot) {
+  foreach ($s in (Get-ChildItem $dstSkillRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    $upstreamSkill = Join-Path $skillRoot ($s.Name + '\SKILL.md')
+    $dstSkillMd = Join-Path $s.FullName 'SKILL.md'
+    if (-not (Test-Path -LiteralPath $upstreamSkill) -and (Test-Path -LiteralPath $dstSkillMd)) {
+      Prune-IfVendored $dstSkillMd ($s.Name + '/SKILL.md')
+      if (@(Get-ChildItem $s.FullName -Force).Count -eq 0) { Remove-Item -LiteralPath $s.FullName -Force }
+    }
   }
 }
 
